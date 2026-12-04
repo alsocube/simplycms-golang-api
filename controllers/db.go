@@ -5,20 +5,24 @@ import (
 	"log"
 	"os"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
 )
 
-var conn *pgx.Conn
+var conn *pgxpool.Pool
 
-func Conn() {
+func Conn() (string, error) {
 	if err := godotenv.Load(); err != nil {
-		log.Println("Warning: .env file not found, using system environment variables")
+		log.Println("Warning: .env file not found")
 	}
-	// conn db
-	var err error
-	conn, err = pgx.Connect(context.Background(), os.Getenv("DATABASE_URL"))
+	pool, err := pgxpool.New(context.Background(), os.Getenv("DATABASE_URL"))
 	if err != nil {
-		log.Fatalf("Failed to connect to the database: %v", err)
+		return "Failed to connect to the database", err
 	}
+	if err := pool.Ping(context.Background()); err != nil {
+		pool.Close()
+		return "Failed to ping the database", err
+	}
+	conn = pool
+	return "Database connected successfully", nil
 }
