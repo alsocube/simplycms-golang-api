@@ -72,6 +72,30 @@ func main() {
 		Error string `json:"error"`
 	}
 
+	// auth
+	api.POST("/login", controllers.Login).With(
+		option.Summary("Log in with an email or username and password"),
+		option.Response(http.StatusOK, gin.H{"remember_token": "string"}),
+		option.Response(http.StatusBadRequest, new(StatusBadRequestResponse)),
+		option.Response(http.StatusUnauthorized, new(StatusBadRequestResponse)),
+		option.Response(http.StatusInternalServerError, new(InternalErrorResponse)),
+		option.Tags("Auth"),
+	)
+	api.GET("/verify-token", controllers.AuthMiddleware(), controllers.VerifyToken).With(
+		option.Summary("Validate a bearer token and return the user"),
+		option.Response(http.StatusOK, new(controllers.User)),
+		option.Response(http.StatusUnauthorized, new(StatusBadRequestResponse)),
+		option.Response(http.StatusInternalServerError, new(InternalErrorResponse)),
+		option.Tags("Auth"),
+	)
+	api.POST("/logout", controllers.AuthMiddleware(), controllers.Logout).With(
+		option.Summary("Invalidate the current bearer token"),
+		option.Response(http.StatusOK, gin.H{"message": "Logged out successfully"}),
+		option.Response(http.StatusUnauthorized, new(StatusBadRequestResponse)),
+		option.Response(http.StatusInternalServerError, new(InternalErrorResponse)),
+		option.Tags("Auth"),
+	)
+
 	// users
 	user := api.Group("/user")
 	user.GET("/", controllers.ListUsers).With(
@@ -95,9 +119,7 @@ func main() {
 	)
 	user.POST("/", controllers.CreateUser).With(
 		option.Summary("Create a new user"),
-		option.Response(http.StatusCreated, new(struct {
-			Message string `json:"message"`
-		})),
+		option.Response(http.StatusCreated, new(controllers.User)),
 		option.Response(http.StatusBadRequest, new(StatusBadRequestResponse)),
 		option.Response(http.StatusConflict, new(StatusConflictResponse)),
 		option.Response(http.StatusInternalServerError, new(InternalErrorResponse)),
@@ -146,7 +168,7 @@ func main() {
 		option.Response(http.StatusInternalServerError, new(InternalErrorResponse)),
 		option.Tags("Post"),
 	)
-	posts.POST("/", controllers.CreatePost).With(
+	posts.POST("/", controllers.AuthMiddleware(), controllers.CreatePost).With(
 		option.Summary("Create a new post"),
 		option.Response(http.StatusCreated, new(struct {
 			Message string `json:"message"`
@@ -155,7 +177,7 @@ func main() {
 		option.Response(http.StatusInternalServerError, new(InternalErrorResponse)),
 		option.Tags("Post"),
 	)
-	posts.PUT("/:post_id", controllers.UpdatePost).With(
+	posts.PUT("/:post_id", controllers.AuthMiddleware(), controllers.UpdatePost).With(
 		option.Summary("Update a post by ID"),
 		option.Response(http.StatusOK, new(struct {
 			Message string `json:"message"`
@@ -164,7 +186,7 @@ func main() {
 		option.Response(http.StatusInternalServerError, new(InternalErrorResponse)),
 		option.Tags("Post"),
 	)
-	posts.DELETE("/:post_id", controllers.DeletePost).With(
+	posts.DELETE("/:post_id", controllers.AuthMiddleware(), controllers.DeletePost).With(
 		option.Summary("Delete a post by ID"),
 		option.Response(http.StatusOK, new(struct {
 			Message string `json:"message"`
