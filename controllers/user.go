@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 )
 
 type User struct {
@@ -174,18 +176,25 @@ func CreateUser(c *gin.Context) {
 
 	access := "user"
 	passwordHash := base64.StdEncoding.EncodeToString(append(salt, hashedPassword...))
-	result, err := conn.Exec(c.Request.Context(), "INSERT INTO public.cms_users (username, email, password, access) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING", username, email, passwordHash, access)
+	var userID int64
+	err = conn.QueryRow(c.Request.Context(), "INSERT INTO public.cms_users (username, email, password, access) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING RETURNING user_id", username, email, passwordHash, access).Scan(&userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		c.JSON(http.StatusConflict, gin.H{"error": "Username or email already exists"})
+		return
+	}
 	if err != nil {
 		log.Printf("Insert failed: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create user"})
 		return
 	}
-	if result.RowsAffected() == 0 {
-		c.JSON(http.StatusConflict, gin.H{"error": "Username or email already exists"})
-		return
-	}
 
-	c.JSON(http.StatusCreated, gin.H{"message": "User created successfully"})
+	c.JSON(http.StatusCreated, gin.H{
+		"message":  "User created successfully",
+		"user_id":  userID,
+		"username": username,
+		"email":    email,
+		"access":   access,
+	})
 }
 
 func UpdateUser(c *gin.Context) {
