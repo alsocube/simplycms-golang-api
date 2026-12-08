@@ -63,6 +63,36 @@ func TestAuthMiddlewareRejectsMissingToken(t *testing.T) {
 	}
 }
 
+func TestHasAdminAccess(t *testing.T) {
+	for access, want := range map[string]bool{
+		"admin":   true,
+		"ADMIN":   true,
+		" admin ": true,
+		"user":    false,
+		"":        false,
+	} {
+		if got := hasAdminAccess(access); got != want {
+			t.Errorf("hasAdminAccess(%q) = %v, want %v", access, got, want)
+		}
+	}
+}
+
+func TestAdminMiddlewareRejectsMissingUser(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.GET("/admin", AdminMiddleware(), func(c *gin.Context) {
+		c.Status(http.StatusNoContent)
+	})
+
+	request := httptest.NewRequest(http.MethodGet, "/admin", nil)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusUnauthorized)
+	}
+}
+
 func TestLoginRejectsInvalidRequestBeforeDatabaseAccess(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
