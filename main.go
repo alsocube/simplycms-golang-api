@@ -216,6 +216,20 @@ func main() {
 		option.Tags("Post"),
 	)
 
+	// r2
+	r2 := api.Group("/r2", middleware.AuthMiddleware(), middleware.AdminMiddleware())
+	r2.GET("/metrics", controllers.R2Metrics).With(
+		option.Summary("Compute R2 bucket usage metrics"),
+		option.Response(http.StatusOK, new(struct {
+			Success bool                        `json:"success"`
+			Result  controllers.R2MetricsResult `json:"result"`
+		})),
+		option.Response(http.StatusUnauthorized, new(StatusBadRequestResponse)),
+		option.Response(http.StatusForbidden, new(StatusBadRequestResponse)),
+		option.Response(http.StatusInternalServerError, new(InternalErrorResponse)),
+		option.Tags("R2"),
+	)
+
 	if err := r.Run(":8080"); err != nil {
 		panic(err)
 	}
