@@ -26,6 +26,7 @@ const (
 	// authenticatedUserIDContextKey must match the key controllers use when
 	// reading the authenticated user's id off the request context.
 	authenticatedUserIDContextKey = "user_id"
+	adminAccessLevel              = "admin"
 )
 
 type authUser struct {
@@ -150,6 +151,52 @@ func AuthMiddleware() gin.HandlerFunc {
 
 		c.Set(authenticatedUserIDContextKey, userID)
 		c.Set(authenticatedTokenKey, token)
+		c.Next()
+	}
+}
+
+// hasAdminAccess reports whether the stored access level grants admin rights.
+func hasAdminAccess(access string) bool {
+	return strings.EqualFold(strings.TrimSpace(access), adminAccessLevel)
+}
+
+// AdminMiddleware must be chained after AuthMiddleware and rejects any user
+// whose access level is not "admin".
+func AdminMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		userIDValue, exists := c.Get(authenticatedUserIDContextKey)
+		if !exists {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid token"})
+			c.Abort()
+			return
+		}
+		userID, ok := userIDValue.(int64)
+		if !ok || userID <= 0 {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid token"})
+			c.Abort()
+			return
+		}
+
+		var access string
+		err := db.DB.QueryRow(c.Request.Context(), "SELECT COALESCE(access, '') FROM public.cms_users WHERE user_id = $1", userID).Scan(&access)
+		if errors.Is(err, pgx.ErrNoRows) {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid token"})
+			c.Abort()
+			return
+		}
+		if err != nil {
+			log.Printf("Access lookup failed: %v", err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to authenticate request"})
+			c.Abort()
+			return
+		}
+
+		if !hasAdminAccess(access) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Admin access required"})
+			c.Abort()
+			return
+		}
+
 		c.Next()
 	}
 }
