@@ -1,4 +1,4 @@
-package controllers
+package middleware
 
 import (
 	"crypto/pbkdf2"
@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"strings"
 
+	"gin-quickstart/db"
+
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 )
@@ -21,6 +23,9 @@ const (
 	passwordHashLength     = 32
 	passwordHashIterations = 100000
 	authenticatedTokenKey  = "auth_token"
+	// authenticatedUserIDContextKey must match the key controllers use when
+	// reading the authenticated user's id off the request context.
+	authenticatedUserIDContextKey = "user_id"
 )
 
 type authUser struct {
@@ -83,10 +88,10 @@ func Login(c *gin.Context) {
 	var storedPassword string
 	var err error
 	if request.Email != "" {
-		err = conn.QueryRow(c.Request.Context(), "SELECT user_id, username, email, access, password FROM public.cms_users WHERE email = $1", request.Email).
+		err = db.DB.QueryRow(c.Request.Context(), "SELECT user_id, username, email, access, password FROM public.cms_users WHERE email = $1", request.Email).
 			Scan(&user.UserID, &user.Username, &user.Email, &user.Access, &storedPassword)
 	} else {
-		err = conn.QueryRow(c.Request.Context(), "SELECT user_id, username, email, access, password FROM public.cms_users WHERE username = $1", request.Username).
+		err = db.DB.QueryRow(c.Request.Context(), "SELECT user_id, username, email, access, password FROM public.cms_users WHERE username = $1", request.Username).
 			Scan(&user.UserID, &user.Username, &user.Email, &user.Access, &storedPassword)
 	}
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !verifyPassword(storedPassword, request.Password)) {
@@ -105,7 +110,7 @@ func Login(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to log in"})
 		return
 	}
-	if _, err := conn.Exec(c.Request.Context(), "UPDATE public.cms_users SET remember_token = $1 WHERE user_id = $2", token, user.UserID); err != nil {
+	if _, err := db.DB.Exec(c.Request.Context(), "UPDATE public.cms_users SET remember_token = $1 WHERE user_id = $2", token, user.UserID); err != nil {
 		log.Printf("Token persistence failed: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to log in"})
 		return
@@ -130,7 +135,7 @@ func AuthMiddleware() gin.HandlerFunc {
 		}
 
 		var userID int64
-		err := conn.QueryRow(c.Request.Context(), "SELECT user_id FROM public.cms_users WHERE remember_token = $1", token).Scan(&userID)
+		err := db.DB.QueryRow(c.Request.Context(), "SELECT user_id FROM public.cms_users WHERE remember_token = $1", token).Scan(&userID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid token"})
 			c.Abort()
@@ -162,7 +167,7 @@ func VerifyToken(c *gin.Context) {
 	}
 
 	var user authUser
-	err := conn.QueryRow(c.Request.Context(), "SELECT user_id, username, email, access FROM public.cms_users WHERE user_id = $1", userID).
+	err := db.DB.QueryRow(c.Request.Context(), "SELECT user_id, username, email, access FROM public.cms_users WHERE user_id = $1", userID).
 		Scan(&user.UserID, &user.Username, &user.Email, &user.Access)
 	if errors.Is(err, pgx.ErrNoRows) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid token"})
@@ -188,7 +193,7 @@ func Logout(c *gin.Context) {
 		return
 	}
 
-	if _, err := conn.Exec(c.Request.Context(), "UPDATE public.cms_users SET remember_token = NULL WHERE remember_token = $1", token); err != nil {
+	if _, err := db.DB.Exec(c.Request.Context(), "UPDATE public.cms_users SET remember_token = NULL WHERE remember_token = $1", token); err != nil {
 		log.Printf("Logout failed: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to log out"})
 		return

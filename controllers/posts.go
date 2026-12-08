@@ -17,10 +17,13 @@ import (
 	"sync"
 	"time"
 
+	"gin-quickstart/db"
+	"gin-quickstart/models"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 )
@@ -34,18 +37,6 @@ const (
 const postFilenameLength = 40
 
 const authenticatedUserIDContextKey = "user_id"
-
-type Post struct {
-	PostID      int64     `json:"post_id"`
-	UserID      int64     `json:"user_id"`
-	DisplayName string    `json:"display_name"`
-	Title       string    `json:"title"`
-	Contents    string    `json:"contents"`
-	CreatedAt   time.Time `json:"created_at"`
-	FilePath    string    `json:"file_path"`
-	UpdatedAt   time.Time `json:"updated_at"`
-	FileName    string    `json:"file_name"`
-}
 
 func parsePostID(c *gin.Context) (int64, bool) {
 	postID, err := strconv.ParseInt(c.Param("post_id"), 10, 64)
@@ -325,7 +316,7 @@ func deletePostImage(ctx context.Context, objectKey string) error {
 
 func ListPosts(c *gin.Context) {
 
-	rows, err := conn.Query(c.Request.Context(), "SELECT post_id, user_id, display_name, title, COALESCE(contents, 'null'), created_at, file_path, updated_at, file_name FROM public.cms_posts order by created_at desc")
+	rows, err := db.DB.Query(c.Request.Context(), "SELECT post_id, user_id, display_name, title, COALESCE(contents, 'null'), created_at, file_path, updated_at, file_name FROM public.cms_posts order by created_at desc")
 	if err != nil {
 		log.Printf("Query failed: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch posts"})
@@ -333,9 +324,9 @@ func ListPosts(c *gin.Context) {
 	}
 	defer rows.Close()
 
-	posts := make([]Post, 0)
+	posts := make([]models.Post, 0)
 	for rows.Next() {
-		var u Post
+		var u models.Post
 		if err := rows.Scan(&u.PostID, &u.UserID, &u.DisplayName, &u.Title, &u.Contents, &u.CreatedAt, &u.FilePath, &u.UpdatedAt, &u.FileName); err != nil {
 			log.Printf("Query failed: %v", err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch posts"})
@@ -360,7 +351,7 @@ func GetPostByID(c *gin.Context) {
 		return
 	}
 
-	rows, err := conn.Query(c.Request.Context(), "SELECT post_id, user_id, display_name, title, COALESCE(contents, 'null'), created_at, file_path, updated_at, file_name FROM public.cms_posts WHERE post_id = $1", postID)
+	rows, err := db.DB.Query(c.Request.Context(), "SELECT post_id, user_id, display_name, title, COALESCE(contents, 'null'), created_at, file_path, updated_at, file_name FROM public.cms_posts WHERE post_id = $1", postID)
 	if err != nil {
 		log.Printf("Query failed: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch post"})
@@ -368,7 +359,7 @@ func GetPostByID(c *gin.Context) {
 	}
 	defer rows.Close()
 
-	post := Post{}
+	post := models.Post{}
 	if rows.Next() {
 		if err := rows.Scan(&post.PostID, &post.UserID, &post.DisplayName, &post.Title, &post.Contents, &post.CreatedAt, &post.FilePath, &post.UpdatedAt, &post.FileName); err != nil {
 			log.Printf("Query failed: %v", err)
@@ -477,7 +468,7 @@ func CreatePost(c *gin.Context) {
 	}
 
 	var postID int64
-	err = conn.QueryRow(c.Request.Context(), "INSERT INTO public.cms_posts (user_id, display_name, title, contents, file_path, file_name) VALUES ($1, $2, $3, $4, $5, $6) RETURNING post_id", request.UserID, request.DisplayName, request.Title, request.Contents, request.FilePath, request.FileName).Scan(&postID)
+	err = db.DB.QueryRow(c.Request.Context(), "INSERT INTO public.cms_posts (user_id, display_name, title, contents, file_path, file_name) VALUES ($1, $2, $3, $4, $5, $6) RETURNING post_id", request.UserID, request.DisplayName, request.Title, request.Contents, request.FilePath, request.FileName).Scan(&postID)
 	if err != nil {
 		cleanupUploadedImage()
 		log.Printf("Insert failed: %v", err)
@@ -550,7 +541,7 @@ func UpdatePost(c *gin.Context) {
 	updates = append(updates, "updated_at = CURRENT_TIMESTAMP")
 	args = append(args, postID)
 	query := "UPDATE public.cms_posts SET " + strings.Join(updates, ", ") + fmt.Sprintf(" WHERE post_id = $%d", len(args))
-	result, err := conn.Exec(c.Request.Context(), query, args...)
+	result, err := db.DB.Exec(c.Request.Context(), query, args...)
 	if err != nil {
 		log.Printf("Update failed: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update post"})
@@ -571,7 +562,7 @@ func DeletePost(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
-	tx, err := conn.Begin(ctx)
+	tx, err := db.DB.Begin(ctx)
 	if err != nil {
 		log.Printf("Delete transaction failed: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete post"})

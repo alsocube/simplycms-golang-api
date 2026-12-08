@@ -13,16 +13,12 @@ import (
 	"strconv"
 	"strings"
 
+	"gin-quickstart/db"
+	"gin-quickstart/models"
+
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 )
-
-type User struct {
-	UserID   int64  `json:"user_id"`
-	Username string `json:"username"`
-	Email    string `json:"email"`
-	Access   string `json:"access"`
-}
 
 func parseUserID(c *gin.Context) (int64, bool) {
 	userID, err := strconv.ParseInt(c.Param("user_id"), 10, 64)
@@ -35,7 +31,7 @@ func parseUserID(c *gin.Context) (int64, bool) {
 
 func ListUsers(c *gin.Context) {
 
-	rows, err := conn.Query(c.Request.Context(), "SELECT user_id, username, email, access FROM public.cms_users")
+	rows, err := db.DB.Query(c.Request.Context(), "SELECT user_id, username, email, access FROM public.cms_users")
 	if err != nil {
 		log.Printf("Query failed: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch users"})
@@ -43,9 +39,9 @@ func ListUsers(c *gin.Context) {
 	}
 	defer rows.Close()
 
-	users := make([]User, 0)
+	users := make([]models.User, 0)
 	for rows.Next() {
-		var u User
+		var u models.User
 		if err := rows.Scan(&u.UserID, &u.Username, &u.Email, &u.Access); err != nil {
 			log.Printf("Query failed: %v", err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch users"})
@@ -68,7 +64,7 @@ func GetUserByID(c *gin.Context) {
 		return
 	}
 
-	row, err := conn.Query(c.Request.Context(), "SELECT user_id, username, email, access FROM public.cms_users WHERE user_id = $1", userID)
+	row, err := db.DB.Query(c.Request.Context(), "SELECT user_id, username, email, access FROM public.cms_users WHERE user_id = $1", userID)
 	if err != nil {
 		log.Printf("Query failed: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch user"})
@@ -76,7 +72,7 @@ func GetUserByID(c *gin.Context) {
 	}
 	defer row.Close()
 
-	user := User{}
+	user := models.User{}
 	if row.Next() {
 		if err := row.Scan(&user.UserID, &user.Username, &user.Email, &user.Access); err != nil {
 			log.Printf("Query failed: %v", err)
@@ -123,19 +119,19 @@ func CreateUser(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid email format"})
 		return
 	}
-	// if _, err := conn.Exec(c.Request.Context(), "CREATE UNIQUE INDEX IF NOT EXISTS cms_users_email_unique_idx ON public.cms_users (email)"); err != nil {
+	// if _, err := db.DB.Exec(c.Request.Context(), "CREATE UNIQUE INDEX IF NOT EXISTS cms_users_email_unique_idx ON public.cms_users (email)"); err != nil {
 	// 	log.Printf("Failed to enforce email uniqueness: %v", err)
 	// 	c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create user"})
 	// 	return
 	// }
-	// if _, err := conn.Exec(c.Request.Context(), "CREATE UNIQUE INDEX IF NOT EXISTS cms_users_username_unique_idx ON public.cms_users (username)"); err != nil {
+	// if _, err := db.DB.Exec(c.Request.Context(), "CREATE UNIQUE INDEX IF NOT EXISTS cms_users_username_unique_idx ON public.cms_users (username)"); err != nil {
 	// 	log.Printf("Failed to enforce username uniqueness: %v", err)
 	// 	c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create user"})
 	// 	return
 	// }
 
 	emailExists := false
-	err = conn.QueryRow(c.Request.Context(), "SELECT EXISTS(SELECT 1 FROM public.cms_users WHERE email = $1)", email).Scan(&emailExists)
+	err = db.DB.QueryRow(c.Request.Context(), "SELECT EXISTS(SELECT 1 FROM public.cms_users WHERE email = $1)", email).Scan(&emailExists)
 	if err != nil {
 		log.Printf("Query failed: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create user"})
@@ -148,7 +144,7 @@ func CreateUser(c *gin.Context) {
 	}
 
 	usernameExists := false
-	err = conn.QueryRow(c.Request.Context(), "SELECT EXISTS(SELECT 1 FROM public.cms_users WHERE username = $1)", username).Scan(&usernameExists)
+	err = db.DB.QueryRow(c.Request.Context(), "SELECT EXISTS(SELECT 1 FROM public.cms_users WHERE username = $1)", username).Scan(&usernameExists)
 	if err != nil {
 		log.Printf("Query failed: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create user"})
@@ -177,7 +173,7 @@ func CreateUser(c *gin.Context) {
 	access := "user"
 	passwordHash := base64.StdEncoding.EncodeToString(append(salt, hashedPassword...))
 	var userID int64
-	err = conn.QueryRow(c.Request.Context(), "INSERT INTO public.cms_users (username, email, password, access) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING RETURNING user_id", username, email, passwordHash, access).Scan(&userID)
+	err = db.DB.QueryRow(c.Request.Context(), "INSERT INTO public.cms_users (username, email, password, access) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING RETURNING user_id", username, email, passwordHash, access).Scan(&userID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		c.JSON(http.StatusConflict, gin.H{"error": "Username or email already exists"})
 		return
@@ -223,7 +219,7 @@ func UpdateUser(c *gin.Context) {
 
 	if request.Username != "" {
 		exist := false
-		err := conn.QueryRow(c.Request.Context(), "SELECT EXISTS(SELECT 1 FROM public.cms_users WHERE username = $1 AND user_id != $2)", request.Username, userID).Scan(&exist)
+		err := db.DB.QueryRow(c.Request.Context(), "SELECT EXISTS(SELECT 1 FROM public.cms_users WHERE username = $1 AND user_id != $2)", request.Username, userID).Scan(&exist)
 		if err != nil {
 			log.Printf("Query failed: %v", err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update user"})
@@ -237,7 +233,7 @@ func UpdateUser(c *gin.Context) {
 	}
 	if request.Email != "" {
 		exists := false
-		err := conn.QueryRow(c.Request.Context(), "SELECT EXISTS(SELECT 1 FROM public.cms_users WHERE email = $1 AND user_id != $2)", request.Email, userID).Scan(&exists)
+		err := db.DB.QueryRow(c.Request.Context(), "SELECT EXISTS(SELECT 1 FROM public.cms_users WHERE email = $1 AND user_id != $2)", request.Email, userID).Scan(&exists)
 		if err != nil {
 			log.Printf("Query failed: %v", err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update user"})
@@ -280,7 +276,7 @@ func UpdateUser(c *gin.Context) {
 
 	args = append(args, userID)
 	query := "UPDATE public.cms_users SET " + strings.Join(updates, ", ") + fmt.Sprintf(" WHERE user_id = $%d", len(args))
-	result, err := conn.Exec(c.Request.Context(), query, args...)
+	result, err := db.DB.Exec(c.Request.Context(), query, args...)
 	if err != nil {
 		log.Printf("Update failed: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update user"})
@@ -299,7 +295,7 @@ func DeleteUser(c *gin.Context) {
 	if !ok {
 		return
 	}
-	result, err := conn.Exec(c.Request.Context(), "DELETE FROM public.cms_users WHERE user_id = $1", userID)
+	result, err := db.DB.Exec(c.Request.Context(), "DELETE FROM public.cms_users WHERE user_id = $1", userID)
 	if err != nil {
 		log.Printf("Delete failed: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete user"})

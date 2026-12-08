@@ -2,8 +2,13 @@ package main
 
 import (
 	"gin-quickstart/controllers"
+	"gin-quickstart/db"
+	"gin-quickstart/middleware"
+	"gin-quickstart/models"
 	"log"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/gin-contrib/cors"
@@ -27,16 +32,31 @@ import (
 func main() {
 	r := gin.Default()
 	// conn db
-	if message, err := controllers.Conn(); err != nil {
+	if message, err := db.Conn(); err != nil {
 		log.Printf("\n\n%s: %v; \n\nshutting down...", message, err)
 		return
 	}
 	// cors
 	r.Use(cors.New(
 		cors.Config{
-			AllowOrigins:     []string{"http://localhost:5173", "https://www.simplycms.my.id", "https://simplycms.my.id"},
-			AllowMethods:     []string{"GET", "POST", "PUT", "DELETE"},
-			AllowHeaders:     []string{"Origin", "Content-Type", "Authorization"},
+			AllowOriginFunc: func(origin string) bool {
+				switch origin {
+				case "http://localhost:5173",
+					"http://localhost:3000",
+					"https://www.simplycms.my.id",
+					"https://simplycms.my.id":
+					return true
+				}
+				// Vercel production + preview deployments
+				if u, err := url.Parse(origin); err == nil &&
+					(u.Scheme == "https" || u.Scheme == "http") &&
+					(strings.HasSuffix(u.Hostname(), ".vercel.app") || u.Hostname() == "vercel.app") {
+					return true
+				}
+				return false
+			},
+			AllowMethods:     []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
+			AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization", "X-Requested-With"},
 			ExposeHeaders:    []string{"Content-Length"},
 			AllowCredentials: true,
 			MaxAge:           12 * time.Hour,
@@ -73,7 +93,7 @@ func main() {
 	}
 
 	// auth
-	api.POST("/login", controllers.Login).With(
+	api.POST("/login", middleware.Login).With(
 		option.Summary("Log in with an email or username and password"),
 		option.Response(http.StatusOK, gin.H{"remember_token": "string"}),
 		option.Response(http.StatusBadRequest, new(StatusBadRequestResponse)),
@@ -81,14 +101,14 @@ func main() {
 		option.Response(http.StatusInternalServerError, new(InternalErrorResponse)),
 		option.Tags("Auth"),
 	)
-	api.GET("/verify-token", controllers.AuthMiddleware(), controllers.VerifyToken).With(
+	api.GET("/verify-token", middleware.AuthMiddleware(), middleware.VerifyToken).With(
 		option.Summary("Validate a bearer token and return the user"),
-		option.Response(http.StatusOK, new(controllers.User)),
+		option.Response(http.StatusOK, new(models.User)),
 		option.Response(http.StatusUnauthorized, new(StatusBadRequestResponse)),
 		option.Response(http.StatusInternalServerError, new(InternalErrorResponse)),
 		option.Tags("Auth"),
 	)
-	api.POST("/logout", controllers.AuthMiddleware(), controllers.Logout).With(
+	api.POST("/logout", middleware.AuthMiddleware(), middleware.Logout).With(
 		option.Summary("Invalidate the current bearer token"),
 		option.Response(http.StatusOK, gin.H{"message": "Logged out successfully"}),
 		option.Response(http.StatusUnauthorized, new(StatusBadRequestResponse)),
@@ -98,11 +118,11 @@ func main() {
 
 	// users
 	user := api.Group("/user")
-	user.GET("/", controllers.ListUsers).With(
+	user.GET("", controllers.ListUsers).With(
 		option.Summary("Fetch all users"),
 		option.Response(http.StatusOK, new(struct {
-			Count int                `json:"count"`
-			Users []controllers.User `json:"users"`
+			Count int           `json:"count"`
+			Users []models.User `json:"users"`
 		})),
 		option.Response(http.StatusInternalServerError, new(InternalErrorResponse)),
 		option.Tags("User"),
@@ -110,16 +130,16 @@ func main() {
 	user.GET("/:user_id", controllers.GetUserByID).With(
 		option.Summary("Fetch a user by ID"),
 		option.Response(http.StatusOK, new(struct {
-			User controllers.User `json:"user"`
+			User models.User `json:"user"`
 		})),
 		option.Response(http.StatusBadRequest, new(StatusBadRequestResponse)),
 		option.Response(http.StatusNotFound, new(StatusNotFoundResponse)),
 		option.Response(http.StatusInternalServerError, new(InternalErrorResponse)),
 		option.Tags("User"),
 	)
-	user.POST("/", controllers.CreateUser).With(
+	user.POST("", controllers.CreateUser).With(
 		option.Summary("Create a new user"),
-		option.Response(http.StatusCreated, new(controllers.User)),
+		option.Response(http.StatusCreated, new(models.User)),
 		option.Response(http.StatusBadRequest, new(StatusBadRequestResponse)),
 		option.Response(http.StatusConflict, new(StatusConflictResponse)),
 		option.Response(http.StatusInternalServerError, new(InternalErrorResponse)),
@@ -149,11 +169,11 @@ func main() {
 
 	// posts
 	posts := api.Group("/posts")
-	posts.GET("/", controllers.ListPosts).With(
+	posts.GET("", controllers.ListPosts).With(
 		option.Summary("Fetch all posts"),
 		option.Response(http.StatusOK, new(struct {
-			Count int                `json:"count"`
-			Posts []controllers.Post `json:"posts"`
+			Count int           `json:"count"`
+			Posts []models.Post `json:"posts"`
 		})),
 		option.Response(http.StatusInternalServerError, new(InternalErrorResponse)),
 		option.Tags("Post"),
@@ -161,14 +181,14 @@ func main() {
 	posts.GET("/:post_id", controllers.GetPostByID).With(
 		option.Summary("Fetch a post by ID"),
 		option.Response(http.StatusOK, new(struct {
-			Post controllers.Post `json:"post"`
+			Post models.Post `json:"post"`
 		})),
 		option.Response(http.StatusBadRequest, new(StatusBadRequestResponse)),
 		option.Response(http.StatusNotFound, new(StatusNotFoundResponse)),
 		option.Response(http.StatusInternalServerError, new(InternalErrorResponse)),
 		option.Tags("Post"),
 	)
-	posts.POST("/", controllers.AuthMiddleware(), controllers.CreatePost).With(
+	posts.POST("", middleware.AuthMiddleware(), controllers.CreatePost).With(
 		option.Summary("Create a new post"),
 		option.Response(http.StatusCreated, new(struct {
 			Message string `json:"message"`
@@ -177,7 +197,7 @@ func main() {
 		option.Response(http.StatusInternalServerError, new(InternalErrorResponse)),
 		option.Tags("Post"),
 	)
-	posts.PUT("/:post_id", controllers.AuthMiddleware(), controllers.UpdatePost).With(
+	posts.PUT("/:post_id", middleware.AuthMiddleware(), controllers.UpdatePost).With(
 		option.Summary("Update a post by ID"),
 		option.Response(http.StatusOK, new(struct {
 			Message string `json:"message"`
@@ -186,7 +206,7 @@ func main() {
 		option.Response(http.StatusInternalServerError, new(InternalErrorResponse)),
 		option.Tags("Post"),
 	)
-	posts.DELETE("/:post_id", controllers.AuthMiddleware(), controllers.DeletePost).With(
+	posts.DELETE("/:post_id", middleware.AuthMiddleware(), controllers.DeletePost).With(
 		option.Summary("Delete a post by ID"),
 		option.Response(http.StatusOK, new(struct {
 			Message string `json:"message"`

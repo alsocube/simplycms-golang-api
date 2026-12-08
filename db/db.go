@@ -1,4 +1,4 @@
-package controllers
+package db
 
 import (
 	"context"
@@ -9,7 +9,9 @@ import (
 	"github.com/joho/godotenv"
 )
 
-var conn *pgxpool.Pool
+// DB is the shared connection pool. It is nil until Conn is called
+// successfully, so handlers must not be reached before startup completes.
+var DB *pgxpool.Pool
 
 func Conn() (string, error) {
 	if err := godotenv.Load(); err != nil {
@@ -23,6 +25,6 @@ func Conn() (string, error) {
 		pool.Close()
 		return "Failed to ping the database", err
 	}
-	conn = pool
+	DB = pool
 	return "Database connected successfully", nil
 }
